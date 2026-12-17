@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#100f24">
+<title>Neonspur</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: "Aptos", "Segoe UI", system-ui, sans-serif;
+    background: #100f24; color: #f3f1ff;
+    --mint: #a9fbd2; --soft: #bcb6dc; --line: #484260;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main {
+    min-height: 100vh; min-height: 100svh; width: min(100%, 540px); margin: auto;
+    display: grid; grid-template-rows: auto minmax(250px, 1fr) auto;
+    height: 100vh; height: 100svh;
+    padding: max(env(safe-area-inset-top), 10px) max(env(safe-area-inset-right), 12px)
+      max(env(safe-area-inset-bottom), 10px) max(env(safe-area-inset-left), 12px);
+    gap: 10px;
+  }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: clamp(1.25rem, 4vw, 1.9rem); letter-spacing: -.06em; margin: 0; }
+  .hud { display: flex; align-items: center; gap: clamp(7px, 2vw, 15px); color: var(--soft); }
+  .hud strong { color: var(--mint); font-variant-numeric: tabular-nums; min-width: 2ch; display: inline-block; }
+  button { font: inherit; cursor: pointer; min-height: 44px; color: inherit; border: 1px solid var(--line); border-radius: 10px; background: #29243f; }
+  button:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
+  #pause { min-width: 45px; font-weight: 800; }
+  #pause:disabled { opacity: .4; cursor: default; }
+  #field { position: relative; min-height: 0; overflow: hidden; background: #18162b; border: 1px solid var(--line); border-radius: 20px; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #lanes { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #lanes button { border: 0; background: transparent; border-radius: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  #lanes button:focus-visible { outline-offset: -4px; }
+  #overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #100f2480; padding: 14px; }
+  #overlay[hidden], #lanes[hidden] { display: none; }
+  .dialog { max-width: 330px; width: 100%; text-align: center; padding: clamp(15px, 5vw, 28px); border: 1px solid #645989; background: #221e38; border-radius: 19px; }
+  .dialog h2 { font-size: clamp(1.6rem, 6vw, 2.3rem); margin: 0; letter-spacing: -.06em; }
+  .dialog p { color: var(--soft); margin: 8px 0 16px; line-height: 1.4; }
+  #action { background: var(--mint); color: #132820; border: 0; font-weight: 780; padding: 8px 18px; width: 100%; }
+  footer { color: var(--soft); font-size: .82rem; text-align: center; line-height: 1.4; }
+  @media (max-height: 480px) {
+    main { gap: 6px; grid-template-rows: auto minmax(190px, 1fr) auto; }
+    .dialog { padding: 13px; }
+    .dialog p { margin-block: 5px 10px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Neonspur</h1>
+    <div class="hud"><span>Zeit <strong id="time">0</strong> s</span><button id="pause" type="button" aria-label="Pausieren" disabled>Ⅱ</button></div>
+  </header>
+  <div id="field">
+    <canvas aria-hidden="true"></canvas>
+    <div id="lanes" aria-label="Spuren" hidden>
+      <button type="button" aria-label="Linke Spur"></button>
+      <button type="button" aria-label="Mittlere Spur"></button>
+      <button type="button" aria-label="Rechte Spur"></button>
+    </div>
+    <div id="overlay">
+      <section class="dialog" aria-labelledby="heading">
+        <h2 id="heading">Halt die Spur!</h2>
+        <p id="message">Tippe auf eine der drei Spuren und weiche den Hindernissen aus. Wie lange hältst du durch?</p>
+        <button id="action" type="button">Spiel starten</button>
+      </section>
+    </div>
+  </div>
+  <footer>Spur antippen · Am Computer auch mit ← und →</footer>
+</main>
+<script>
+  'use strict';
+
+  const field = document.querySelector('#field');
+  const canvas = field.querySelector('canvas');
+  const context = canvas.getContext('2d');
+  const overlay = document.querySelector('#overlay');
+  const heading = document.querySelector('#heading');
+  const message = document.querySelector('#message');
+  const action = document.querySelector('#action');
+  const pause = document.querySelector('#pause');
+  const lanes = document.querySelector('#lanes');
+  const clock = document.querySelector('#time');
+  const shipY = 0.83;
+  const maxLanes = 3;
+  let width = 0;
+  let height = 0;
+  let mode = 'ready';
+  let lane = 1;
+  let ship = 1;
+  let elapsed = 0;
+  let untilWave = 0.4;
+  let travelled = 0;
+  let frame = 0;
+  let previous = null;
+  let displayed = 0;
+  let obstacles = [];
+  let best = 0;
+  try { best = Number(localStorage.getItem('neonspur-best-v1')) || 0; } catch {}
+
+  const centre = index => (index + 0.5) * width / maxLanes;
+
+  function resize() {
+    width = field.clientWidth;
+    height = field.clientHeight;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    draw();
+  }
+
+  function draw() {
+    const pitch = width / maxLanes;
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = '#222039';
+    context.fillRect(lane * pitch, 0, pitch, height);
+    context.fillStyle = '#3a3652';
+    for (let laneLine = 1; laneLine < maxLanes; laneLine++) {
+      const x = Math.round(laneLine * pitch);
+      for (let y = (travelled * height) % 34 - 34; y < height; y += 34) context.fillRect(x, y, 2, 15);
+    }
+    const obstacleWidth = Math.min(65, pitch * 0.61);
+    for (const obstacle of obstacles) {
+      const x = centre(obstacle.lane) - obstacleWidth / 2;
+      const y = height * (obstacle.y - 0.037);
+      context.fillStyle = '#f88fb6';
+      context.fillRect(x, y, obstacleWidth, height * 0.074);
+      context.fillStyle = '#5b264e';
+      context.fillRect(x + 4, y + 4, obstacleWidth - 8, Math.max(2, height * 0.018));
+    }
+    const x = centre(ship);
+    const y = height * shipY;
+    const size = Math.min(20, pitch * 0.2, height * 0.04);
+    context.fillStyle = '#a9fbd2';
+    context.beginPath();
+    context.moveTo(x, y - size);
+    context.lineTo(x + size, y + size * 0.78);
+    context.lineTo(x, y + size * 0.35);
+    context.lineTo(x - size, y + size * 0.78);
+    context.closePath();
+    context.fill();
+  }
+
+  function spawn() {
+    const first = Math.floor(Math.random() * maxLanes);
+    obstacles.push({ lane: first, y: -0.06 });
+    if (elapsed > 9 && Math.random() < 0.55) {
+      obstacles.push({ lane: (first + (Math.random() < 0.5 ? 1 : 2)) % maxLanes, y: -0.06 });
+    }
+  }
+
+  function step(now) {
+    if (mode !== 'play') return;
+    const dt = previous === null ? 0 : Math.min((now - previous) / 1000, 0.05);
+    previous = now;
+    elapsed += dt;
+    untilWave -= dt;
+    const speed = Math.min(0.92, 0.5 + elapsed * 0.014);
+    travelled += speed * dt;
+    if (untilWave <= 0) {
+      spawn();
+      untilWave += Math.max(0.58, 1.08 - elapsed * 0.015);
+    }
+    ship += (lane - ship) * Math.min(1, dt * 18);
+    obstacles = obstacles.filter(obstacle => obstacle.y < 1.08);
+    for (const obstacle of obstacles) obstacle.y += speed * dt;
+    const seconds = Math.floor(elapsed);
+    if (seconds !== displayed) {
+      displayed = seconds;
+      clock.textContent = seconds;
+    }
+    draw();
+    const hit = obstacles.some(obstacle => Math.abs(obstacle.lane - ship) < 0.38 && Math.abs(obstacle.y - shipY) < 0.064);
+    if (hit) {
+      best = Math.max(best, seconds);
+      try { localStorage.setItem('neonspur-best-v1', String(best)); } catch {}
+      show('over', 'Kollision!', seconds + ' s geschafft · Bestzeit ' + best + ' s', 'Noch einmal');
+      return;
+    }
+    frame = requestAnimationFrame(step);
+  }
+
+  function show(nextMode, title, copy, label, moveFocus = true) {
+    mode = nextMode;
+    cancelAnimationFrame(frame);
+    overlay.hidden = false;
+    lanes.hidden = true;
+    pause.disabled = true;
+    heading.textContent = title;
+    message.textContent = copy;
+    action.textContent = label;
+    if (moveFocus) action.focus({ preventScroll: true });
+  }
+
+  function start() {
+    if (mode !== 'paused') {
+      elapsed = travelled = displayed = 0;
+      clock.textContent = '0';
+      lane = ship = 1;
+      obstacles = [];
+      untilWave = 0.4;
+    }
+    mode = 'play';
+    previous = null;
+    overlay.hidden = true;
+    lanes.hidden = false;
+    pause.disabled = false;
+    lanes.children[lane].focus({ preventScroll: true });
+    frame = requestAnimationFrame(step);
+  }
+
+  function setLane(index) {
+    lane = Math.max(0, Math.min(maxLanes - 1, index));
+  }
+
+  action.addEventListener('click', start);
+  pause.addEventListener('click', () => show('paused', 'Pause', 'Mach weiter, wenn du bereit bist.', 'Weiterspielen'));
+  Array.from(lanes.children).forEach((button, index) => button.addEventListener('click', () => setLane(index)));
+  window.addEventListener('keydown', event => {
+    if (mode !== 'play') return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      setLane(lane + (event.key === 'ArrowLeft' ? -1 : 1));
+    }
+    if (event.key === 'Escape') pause.click();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && mode === 'play') show('paused', 'Pause', 'Mach weiter, wenn du bereit bist.', 'Weiterspielen', false);
+  });
+
+  if (context) {
+    new ResizeObserver(resize).observe(field);
+    resize();
+  } else {
+    show('unavailable', 'Grafik nicht verfügbar', 'Öffne Neonspur in einem aktuellen Browser.', 'Spiel nicht verfügbar', false);
+    action.disabled = true;
+  }
+</script>
+</body>
+</html>

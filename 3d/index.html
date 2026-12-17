@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111520">
+<title>Neonspur 3D</title>
+<style>
+:root { color-scheme:dark; font: 16px/1.35 system-ui,sans-serif; color:#f4f6fb; background:#111520; --mint:#a7f3d1; --soft:#b8c3d6; --panel:#171e2c; --line:#364457; }
+* { box-sizing:border-box; }
+body { margin:0; }
+main { max-width:980px; height:100vh; height:100svh; min-height:340px; margin:auto; padding:max(9px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); display:grid; gap:8px; grid-template-rows:auto minmax(200px,1fr) auto; }
+header {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 16px;}
+h1 { margin:0; font-weight:780; letter-spacing:-.055em; font-size:clamp(1.22rem,4vw,1.8rem); }
+h1 span { color:var(--mint); }
+.timing { display:flex; gap:8px; align-items:center; font-variant-numeric:tabular-nums; }
+button, select, input { font:inherit; }
+button,select { min-height:44px; background:var(--panel); color:inherit; border:1px solid var(--line); border-radius:9px; padding:5px 10px; }
+button { cursor:pointer; touch-action:manipulation; }
+button:disabled { opacity:.48; cursor:default; }
+:focus-visible { outline:2px solid var(--mint); outline-offset:2px; }
+#field { position:relative; isolation:isolate; overflow:hidden; border-radius:16px; background:#161d2c; border:1px solid #303c54; }
+canvas { display:block; width:100%; height:100%; }
+#lanes { position:absolute; inset:0; display:grid; grid-template-columns:repeat(3,1fr); }
+#lanes button { background:transparent; border:0; border-radius:0; padding:0; -webkit-tap-highlight-color:transparent; }
+#lanes button:focus-visible { outline-offset:-5px; }
+#overlay { position:absolute; inset:0; display:grid; place-items:center; background:#10152088; overflow:auto; padding:9px; }
+[hidden] { display:none !important; }
+.dialog { width:min(100%,390px); padding:clamp(11px,4vw,24px); background:#171e2cf7; border:1px solid #42516a; border-radius:14px; }
+.dialog h2 { font-size:clamp(1.4rem,5vw,2rem); letter-spacing:-.045em; margin:0; }
+.dialog p { margin:5px 0 10px; color:var(--soft); max-width:34ch; }
+#action { width:100%; font-weight:800; background:var(--mint); color:#132722; border:0; }
+#action:focus-visible { outline-offset:3px; }
+.settings { display:flex; flex-wrap:wrap; gap:5px 12px; margin-top:10px; }
+.settings label { display:flex; align-items:center; gap:5px; font-size:.83rem; color:var(--soft); }
+#stats { z-index:2; position:absolute; top:7px; left:7px; border:1px solid #3c4a60; padding:5px 8px; border-radius:8px; font-size:.79rem; background:#111723eb; color:#e5eefb; font-variant-numeric:tabular-nums; pointer-events:none; }
+#stats strong { color:var(--mint); }
+#room-panel { margin-top:10px; font-size:.84rem; color:var(--soft); }
+#room-panel > div { display:flex; gap:6px; flex-wrap:wrap; margin-top:5px; }
+#room-code { width:100%; min-height:44px; color:inherit; background:#101520; border:1px solid var(--line); padding:6px 9px; border-radius:8px; }
+#room-state { overflow-wrap:anywhere; }
+footer { color:var(--soft); font-size:.79rem; text-align:center; }
+@media(max-height:490px) { main { gap:4px; } .dialog p { margin-block:3px 5px; } .settings { margin-top:5px; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Neonspur <span>3D</span></h1><div class="timing"><span id="time">0 s</span><button id="pause" type="button" aria-label="Pausieren" disabled>Ⅱ</button></div></header>
+  <div id="field">
+    <canvas aria-label="Dreidimensionale Rennstrecke"></canvas>
+    <div id="stats"><strong id="graphics">PlayCanvas startet …</strong><div id="metrics">FPS — · P95 —</div><div id="resolution"></div></div>
+    <div id="lanes" aria-label="Spuren" hidden>
+      <button type="button" aria-label="Linke Spur"></button>
+      <button type="button" aria-label="Mittlere Spur"></button>
+      <button type="button" aria-label="Rechte Spur"></button>
+    </div>
+    <div id="overlay"><section class="dialog" aria-labelledby="heading">
+      <h2 id="heading">Halt die Spur!</h2><p id="message">Tippe auf eine Spur und weiche den Blöcken aus.</p>
+      <button id="action" type="button" disabled>3D-Szene lädt …</button>
+      <div class="settings">
+        <label>Grafik <select id="renderer"><option value="webgl">WebGL 2</option><option value="webgpu">WebGPU testen</option></select></label>
+        <label>Auflösung <select id="scale"><option value="auto">Adaptiv</option><option value="1">100 %</option><option value="0.67">67 %</option></select></label>
+        <label>Szene <select id="load"><option value="normal">Normal</option><option value="stress">Mehr Geometrie</option></select></label>
+      </div>
+      <details id="room-panel" hidden>
+        <summary>Mehrspieler</summary>
+        <p id="room-state" role="status">Erstelle einen Raum oder füge einen Einladungscode ein.</p>
+        <input id="room-code" aria-label="Einladungscode" maxlength="24" placeholder="Einladungscode" autocomplete="off">
+        <div><button type="button" id="create-room">Raum erstellen</button><button type="button" id="join-room">Beitreten</button>
+        <button type="button" id="leave-room" hidden>Raum verlassen</button></div>
+      </details>
+    </section></div>
+  </div>
+  <footer id="controls">Spur antippen oder Pfeiltasten nutzen · P95 = 95. Perzentil der Framezeit</footer>
+</main>
+<script type="module">
+const SHIP_GLB = "data:model/gltf-binary;base64,Z2xURgIAAAB8EgAAYAsAAEpTT057ImFzc2V0Ijp7ImdlbmVyYXRvciI6Iktocm9ub3MgZ2xURiBCbGVuZGVyIEkvTyB2NS4zLjQzIiwidmVyc2lvbiI6IjIuMCJ9LCJzY2VuZSI6MCwic2NlbmVzIjpbeyJuYW1lIjoiU2NlbmUiLCJub2RlcyI6WzBdfV0sIm5vZGVzIjpbeyJtZXNoIjowLCJuYW1lIjoiQ291cmllciJ9XSwibWF0ZXJpYWxzIjpbeyJkb3VibGVTaWRlZCI6dHJ1ZSwiZW1pc3NpdmVGYWN0b3IiOlswLjAwNjk1OTk5OTY0NDE2MDI3NSwwLjA3NDM5OTk5ODkwOTIzNDk5LDAuMDY1OTk5OTk5OTU1Mjk2NDhdLCJuYW1lIjoiTV9UZWFsSHVsbCIsInBick1ldGFsbGljUm91Z2huZXNzIjp7ImJhc2VDb2xvckZhY3RvciI6WzAuMDU3OTk5OTk4MzMxMDY5OTQ2LDAuNjIwMDAwMDA0NzY4MzcxNiwwLjU1MDAwMDAxMTkyMDkyOSwxXSwibWV0YWxsaWNGYWN0b3IiOjAuMzc5OTk5OTk1MjMxNjI4NCwicm91Z2huZXNzRmFjdG9yIjowLjMxOTk5OTk5Mjg0NzQ0MjZ9fSx7ImRvdWJsZVNpZGVkIjp0cnVlLCJlbWlzc2l2ZUZhY3RvciI6WzAuMDEyNjAwMDAwNTU0MzIzMTk5LDAuMDIxNjAwMDAwMzc1NTA5MjQzLDAuMDQxNDAwMDAyMzk2MTA2NzVdLCJuYW1lIjoiTV9OaWdodEVkZ2UiLCJwYnJNZXRhbGxpY1JvdWdobmVzcyI6eyJiYXNlQ29sb3JGYWN0b3IiOlswLjA3MDAwMDAwMDI5ODAyMzIyLDAuMTE5OTk5OTk3MzE3NzkwOTksMC4yMzAwMDAwMDQxNzIzMjUxMywxXSwibWV0YWxsaWNGYWN0b3IiOjAuMzQ5OTk5OTk0MDM5NTM1NSwicm91Z2huZXNzRmFjdG9yIjowLjMxOTk5OTk5Mjg0NzQ0MjZ9fSx7ImRvdWJsZVNpZGVkIjp0cnVlLCJlbWlzc2l2ZUZhY3RvciI6WzAuMjg1OTk5OTk1NzA4NDY1MzUsMC41MTE1MDAwMTUwMjAzNzA2LDAuMjI1NTAwMDAyOTIwNjI3NTVdLCJuYW1lIjoiTV9MaW1lQ2Fub3B5IiwicGJyTWV0YWxsaWNSb3VnaG5lc3MiOnsiYmFzZUNvbG9yRmFjdG9yIjpbMC41MTk5OTk5ODA5MjY1MTM3LDAuOTMwMDAwMDA3MTUyNTU3NCwwLjQwOTk5OTk5NjQyMzcyMTMsMV0sIm1ldGFsbGljRmFjdG9yIjowLjE1OTk5OTk5NjQyMzcyMTMsInJvdWdobmVzc0ZhY3RvciI6MC4zMTk5OTk5OTI4NDc0NDI2fX1dLCJtZXNoZXMiOlt7Im5hbWUiOiJDb3VyaWVySHVsbCIsInByaW1pdGl2ZXMiOlt7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjAsIk5PUk1BTCI6MX0sImluZGljZXMiOjIsIm1hdGVyaWFsIjowfSx7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjMsIk5PUk1BTCI6NH0sImluZGljZXMiOjUsIm1hdGVyaWFsIjoxfSx7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjYsIk5PUk1BTCI6N30sImluZGljZXMiOjgsIm1hdGVyaWFsIjoyfV19XSwiYWNjZXNzb3JzIjpbeyJidWZmZXJWaWV3IjowLCJjb21wb25lbnRUeXBlIjo1MTI2LCJjb3VudCI6MTUsIm1heCI6WzAuNDU5ODk5OTkxNzUwNzE3MTYsMC40OTAwMDAwMDk1MzY3NDMxNiwwLjYyMzE5OTk5OTMzMjQyOF0sIm1pbiI6Wy0wLjQ1OTg5OTk5MTc1MDcxNzE2LDAuMjg0MDAwMDA5Mjk4MzI0NiwtMC43MTQzOTk5OTM0MTk2NDcyXSwidHlwZSI6IlZFQzMifSx7ImJ1ZmZlclZpZXciOjEsImNvbXBvbmVudFR5cGUiOjUxMjYsImNvdW50IjoxNSwidHlwZSI6IlZFQzMifSx7ImJ1ZmZlclZpZXciOjIsImNvbXBvbmVudFR5cGUiOjUxMjMsImNvdW50IjoxNSwidHlwZSI6IlNDQUxBUiJ9LHsiYnVmZmVyVmlldyI6MywiY29tcG9uZW50VHlwZSI6NTEyNiwiY291bnQiOjQ3LCJtYXgiOlswLjczMDAwMDAxOTA3MzQ4NjMsMC40MzAwMDAwMDcxNTI1NTc0LDAuODE5OTk5OTkyODQ3NDQyNl0sIm1pbiI6Wy0wLjczMDAwMDAxOTA3MzQ4NjMsMC4wNTAwMDAwMDA3NDUwNTgwNiwtMC45Mzk5OTk5OTc2MTU4MTQyXSwidHlwZSI6IlZFQzMifSx7ImJ1ZmZlclZpZXciOjQsImNvbXBvbmVudFR5cGUiOjUxMjYsImNvdW50Ijo0NywidHlwZSI6IlZFQzMifSx7ImJ1ZmZlclZpZXciOjUsImNvbXBvbmVudFR5cGUiOjUxMjMsImNvdW50Ijo1NywidHlwZSI6IlNDQUxBUiJ9LHsiYnVmZmVyVmlldyI6NiwiY29tcG9uZW50VHlwZSI6NTEyNiwiY291bnQiOjYsIm1heCI6WzAuNDU5ODk5OTkxNzUwNzE3MTYsMC40OTAwMDAwMDk1MzY3NDMxNiwwLjYyMzE5OTk5OTMzMjQyOF0sIm1pbiI6Wy0wLjIwMTYwMDAwMDI2MjI2MDQ0LDAuMjg0MDAwMDA5Mjk4MzI0NiwtMC43MTQzOTk5OTM0MTk2NDcyXSwidHlwZSI6IlZFQzMifSx7ImJ1ZmZlclZpZXciOjcsImNvbXBvbmVudFR5cGUiOjUxMjYsImNvdW50Ijo2LCJ0eXBlIjoiVkVDMyJ9LHsiYnVmZmVyVmlldyI6OCwiY29tcG9uZW50VHlwZSI6NTEyMywiY291bnQiOjYsInR5cGUiOiJTQ0FMQVIifV0sImJ1ZmZlclZpZXdzIjpbeyJidWZmZXIiOjAsImJ5dGVMZW5ndGgiOjE4MCwiYnl0ZU9mZnNldCI6MCwidGFyZ2V0IjozNDk2Mn0seyJidWZmZXIiOjAsImJ5dGVMZW5ndGgiOjE4MCwiYnl0ZU9mZnNldCI6MTgwLCJ0YXJnZXQiOjM0OTYyfSx7ImJ1ZmZlciI6MCwiYnl0ZUxlbmd0aCI6MzAsImJ5dGVPZmZzZXQiOjM2MCwidGFyZ2V0IjozNDk2M30seyJidWZmZXIiOjAsImJ5dGVMZW5ndGgiOjU2NCwiYnl0ZU9mZnNldCI6MzkyLCJ0YXJnZXQiOjM0OTYyfSx7ImJ1ZmZlciI6MCwiYnl0ZUxlbmd0aCI6NTY0LCJieXRlT2Zmc2V0Ijo5NTYsInRhcmdldCI6MzQ5NjJ9LHsiYnVmZmVyIjowLCJieXRlTGVuZ3RoIjoxMTQsImJ5dGVPZmZzZXQiOjE1MjAsInRhcmdldCI6MzQ5NjN9LHsiYnVmZmVyIjowLCJieXRlTGVuZ3RoIjo3MiwiYnl0ZU9mZnNldCI6MTYzNiwidGFyZ2V0IjozNDk2Mn0seyJidWZmZXIiOjAsImJ5dGVMZW5ndGgiOjcyLCJieXRlT2Zmc2V0IjoxNzA4LCJ0YXJnZXQiOjM0OTYyfSx7ImJ1ZmZlciI6MCwiYnl0ZUxlbmd0aCI6MTIsImJ5dGVPZmZzZXQiOjE3ODAsInRhcmdldCI6MzQ5NjN9XSwiYnVmZmVycyI6W3siYnl0ZUxlbmd0aCI6MTc5Mn1dfQAHAABCSU4AA3jrvnNokT56Nqs+A3jrvnNokT56Nqs+xLFuvqJFtj4Jih8/xLFuvqJFtj4Jih8/xLFuPqJFtj4Jih8/A3jrPnNokT56Nqs+O3BOPlpkuz5y+Y++O3BOPlpkuz5y+Y++AAAAAPYo3D7r4ja/O3BOvlpkuz5y+Y++AAAAAEjh+j6uR2E+AAAAAEjh+j6uR2E+AAAAAEjh+j6uR2E+AAAAAEjh+j6uR2E+AAAAAEjh+j6uR2E+sUjIvmC9aj/i9qA9qNbWvofwZz8A7GK9AAAAADvvcj9+eqE+sUjIvmC9aj/i9qA9AAAAADvvcj9+eqE+qNbWPofwZz8A7GK9jN3TPmiTaD/uy269qNbWPofwZz8A7GK9jN3TPmiTaD/uy269qNbWvofwZz8A7GK9AAAAADvvcj9+eqE+jN3TPmiTaD/uy269qNbWPofwZz8A7GK9sUjIvmC9aj/i9qA9qNbWvofwZz8A7GK9DQAAAAMACgACAAQADAAFAAcACwAGAAgADgAJAAEAAABI4Tq/zcxMPa5H4T5I4Tq/zcxMPa5H4T5I4Tq/zcxMPa5H4T5I4Tq/zcxMPa5H4T6kcL2+zcxMPYXrUT+kcL2+zcxMPYXrUT+kcL2+zcxMPYXrUT+kcL0+zcxMPYXrUT+kcL0+zcxMPYXrUT+kcL0+zcxMPYXrUT+kcL0+zcxMPYXrUT9I4To/zcxMPa5H4T5I4To/zcxMPa5H4T5I4To/zcxMPa5H4T5I4To/zcxMPa5H4T4K16M+zcxMPaRwvb4K16M+zcxMPaRwvb4K16M+zcxMPaRwvb4K16M+zcxMPaRwvb4AAAAAzcxMPdejcL8AAAAAzcxMPdejcL8AAAAAzcxMPdejcL8AAAAAzcxMPdejcL8K16O+zcxMPaRwvb4K16O+zcxMPaRwvb4K16O+zcxMPaRwvb4K16O+zcxMPaRwvb4DeOu+c2iRPno2qz4DeOu+c2iRPno2qz4DeOu+c2iRPno2qz7EsW6+okW2PgmKHz/EsW6+okW2PgmKHz/EsW6+okW2PgmKHz/EsW4+okW2PgmKHz/EsW4+okW2PgmKHz8DeOs+c2iRPno2qz4DeOs+c2iRPno2qz4DeOs+c2iRPno2qz47cE4+WmS7PnL5j747cE4+WmS7PnL5j747cE4+WmS7PnL5j74AAAAA9ijcPuviNr8AAAAA9ijcPuviNr8AAAAA9ijcPuviNr87cE6+WmS7PnL5j747cE6+WmS7PnL5j747cE6+WmS7PnL5j74AAAAAAACAvwAAAACf2BK/CyZHPwRVgz6FdRO/Cs4bP72zCz8oGDC/+QkjPzBFsr4AAAAACHgKP7lRVz8AAAAAAACAvwAAAACFdRO/Cs4bP72zCz8AAAAACHgKP7lRVz8AAAAAAACAvwAAAADyHfQ+wwtBPxpE5z7WhzQ/HSwUP86p0T4AAAAAAACAvwAAAADyHfQ+wwtBPxpE5z4FQC8/uegzP+Y8Rr5IaU8/+GzWPqX40b4AAAAAAACAvwAAAABIaU8/+GzWPqX40b5VWlY/5OaOPh2y8L5RFlk/B73SPsb0qr4AAAAAAACAvwAAAABVWlY/5OaOPh2y8L7XeEq/3ZrXPnBU475BMWW/Z9poPrgkxL4AAAAAAACAvwAAAAAoGDC/+QkjPzBFsr7XeEq/3ZrXPnBU477nIVy/OQzRPhrgnL6f2BK/CyZHPwRVgz4oGDC/+QkjPzBFsr7nIVy/OQzRPhrgnL4AAAAACHgKP7lRVz+f2BK/CyZHPwRVgz6FdRO/Cs4bP72zCz8AAAAACHgKP7lRVz/WhzQ/HSwUP86p0T7yHfQ+wwtBPxpE5z4FQC8/uegzP+Y8Rr7WhzQ/HSwUP86p0T4FQC8/uegzP+Y8Rr5IaU8/+GzWPqX40b5RFlk/B73SPsb0qr5VWlY/5OaOPh2y8L5RFlk/B73SPsb0qr5BMWW/Z9poPrgkxL7XeEq/3ZrXPnBU477nIVy/OQzRPhrgnL5BMWW/Z9poPrgkxL4AAAgABQAAAAsACAAAAA8ACwAAABMADwAAABcAEwACAAYAIAABAB8AGwAEAAcAIQAEACEAHgAJAAwAIwAKACUAIgAOABAAJwANACYAJAARABQAKQASACoAKAAVABkALAAWAC4AKwAYAAMAHAAaAB0ALQAAAMSxbj6iRbY+CYofPwN46z5zaJE+ejarPgAAAAD2KNw+6+I2vztwTr5aZLs+cvmPvgAAAABI4fo+rkdhPgAAAABI4fo+rkdhPrFIyD5gvWo/4vagPbFIyD5gvWo/4vagPYzd075ok2g/7stuvYzd075ok2g/7stuvbFIyD5gvWo/4vagPYzd075ok2g/7stuvQQAAAABAAUAAgADAA==";
+const TRACK = Object.freeze({ spacing: 2.1, start: -29, finish: 8, ship: 2.6 });
+
+function createRun(seed) {
+  return { time: 0, distance: 0, speed: 12, next: 0.7, seed: seed >>> 0, blocks: [] };
+}
+
+function createPilot() {
+  return { lane: 1, x: 0, alive: true, score: null };
+}
+
+function validLane(lane) {
+  return Number.isInteger(lane) && lane >= 0 && lane <= 2;
+}
+
+function random(run) {
+  run.seed = (Math.imul(1664525, run.seed) + 1013904223) >>> 0;
+  return run.seed / 4294967296;
+}
+
+function advance(run, pilots, dt) {
+  dt = Math.min(0.05, Math.max(0, dt));
+  run.time += dt;
+  run.speed = Math.min(23, 12 + run.time * 0.30);
+  const travel = run.speed * dt;
+  run.distance += travel;
+  run.next -= dt;
+  if (run.next <= 0) {
+    run.next += Math.max(0.63, 1.28 - run.time * 0.015);
+    const lane = Math.floor(random(run) * 3);
+    run.blocks.push({ lane, z: TRACK.start });
+    if (run.time > 9 && random(run) < 0.55) {
+      run.blocks.push({ lane: (lane + 1 + Math.floor(random(run) * 2)) % 3, z: TRACK.start });
+    }
+  }
+
+  for (const block of run.blocks) block.z += travel;
+  while (run.blocks.length && run.blocks[0].z > TRACK.finish) run.blocks.shift();
+  for (const pilot of pilots) {
+    if (!pilot.alive) continue;
+    const target = (pilot.lane - 1) * TRACK.spacing;
+    pilot.x += (target - pilot.x) * (1 - Math.exp(-15 * dt));
+    if (run.blocks.some(block =>
+      Math.abs(block.z - TRACK.ship) < 0.92 &&
+      Math.abs((block.lane - 1) * TRACK.spacing - pilot.x) < 0.92
+    )) {
+      pilot.alive = false;
+      pilot.score = run.time;
+    }
+  }
+}
+
+const scales = [0.55, 0.67, 0.8, 0.9, 1];
+const windowMs = 1500;
+
+function createMeter() {
+  let index = 3;
+  let previous;
+  let warmUntil;
+  let windowStart;
+  let intervals = [];
+  let steadyWindows = 0;
+  const percentile = (sorted, fraction) => sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)];
+
+  function reset() {
+    previous = warmUntil = windowStart = undefined;
+    steadyWindows = 0;
+    intervals = [];
+  }
+
+  function frame(now, adaptive) {
+    if (previous === undefined) {
+      previous = now;
+      warmUntil = now + 1200;
+      windowStart = warmUntil;
+      return null;
+    }
+    const delta = now - previous;
+    previous = now;
+    if (now < warmUntil || delta <= 0) return null;
+    intervals.push(delta);
+    if (now - windowStart < windowMs) return null;
+
+    const sorted = intervals.sort((a, b) => a - b);
+    const average = sorted.reduce((sum, value) => sum + value, 0) / sorted.length;
+    const p95 = percentile(sorted, 0.95);
+    const result = { fps: 1000 / average, p95, samples: sorted.length };
+    let next = index;
+    if (adaptive) {
+      if (average > 22 || p95 > 32) {
+        next = Math.max(0, index - 1);
+        steadyWindows = 0;
+      } else if (average < 18.5 && p95 < 21) {
+        if (++steadyWindows >= 3) next = Math.min(scales.length - 1, index + 1);
+      } else {
+        steadyWindows = 0;
+      }
+    }
+    result.changed = next !== index;
+    result.scale = scales[index];
+    index = next;
+    intervals = [];
+    windowStart = now;
+    if (result.changed) reset();
+    return result;
+  }
+
+  return { frame, reset, scale: () => scales[index] };
+}
+
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const wantsWebgpu = params.get('gpu') === 'webgpu';
+const renderer = $('renderer');
+const field = $('field');
+let canvas = field.querySelector('canvas');
+const lanes = $('lanes');
+const action = $('action');
+const pause = $('pause');
+const meter = createMeter();
+const scaleControl = $('scale');
+const loadControl = $('load');
+
+let mode = 'loading';
+let resize = () => {};
+let draw = () => {};
+let run = createRun(0);
+let pilot = createPilot();
+let best = 0;
+let elapsedLabel = '';
+let room;
+let owner = false;
+let waitingForRound = false;
+let roomPlayers = [];
+let networkRun = null;
+let networkFrameAt = 0;
+let requestedLane = 1;
+let lastLabel = '';
+
+try {
+  best = Number(localStorage.getItem('neonspur3d-best')) || 0;
+  const scale = localStorage.getItem('neonspur3d-scale');
+  if (['auto', '1', '0.67'].includes(scale)) scaleControl.value = scale;
+} catch { /* Storage is optional. */ }
+
+function show(next, title, detail, button, enabled = true, focus = false) {
+  mode = next;
+  action.disabled = !enabled;
+  action.textContent = button;
+  $('heading').textContent = title;
+  $('message').textContent = detail;
+  $('overlay').hidden = false;
+  lanes.hidden = true;
+  pause.disabled = true;
+  if (focus) action.focus({ preventScroll: true });
+}
+
+function play() {
+  mode = 'play';
+  $('overlay').hidden = true;
+  lanes.hidden = false;
+  pause.disabled = Boolean(room);
+  meter.reset();
+  lastLabel = '';
+  $('metrics').textContent = 'Messung läuft …';
+}
+
+function start() {
+  if (mode === 'error') {
+    location.reload();
+    return;
+  }
+  if (room) {
+    if (owner && !networkRun) room.send('start');
+    return;
+  }
+  if (mode !== 'paused') {
+    run = createRun(crypto.getRandomValues(new Uint32Array(1))[0]);
+    pilot = createPilot();
+    requestedLane = 1;
+    $('time').textContent = '0 s';
+    elapsedLabel = '0 s';
+  }
+  play();
+}
+
+function end(score) {
+  if (!room) {
+    best = Math.max(best, score);
+    try { localStorage.setItem('neonspur3d-best', String(best)); } catch { /* Optional. */ }
+  }
+  const summary = room ? score.toFixed(1) + ' s · Mehrspieler' : score.toFixed(1) + ' s · Bestzeit ' + best.toFixed(1) + ' s';
+  show('over', 'Kollision!', summary, room ? 'Warte auf das Rundenende' : 'Noch einmal', !room, !room);
+}
+
+function pauseLocal(focus = true) {
+  if (mode !== 'play' || room) return;
+  show('paused', 'Pause', 'Die Runde bleibt stehen. Das Spiel misst beim Weiterspielen neu.', 'Weiterspielen', true, focus);
+}
+
+function move(index) {
+  if (mode !== 'play' || !validLane(index)) return;
+  requestedLane = index;
+  if (room) room.send('lane', index);
+  else pilot.lane = index;
+}
+
+action.addEventListener('click', start);
+pause.addEventListener('click', () => pauseLocal());
+Array.from(lanes.children).forEach((button, index) => {
+  button.addEventListener('pointerdown', event => {
+    if (event.button === 0 && event.isPrimary) move(index);
+  });
+  button.addEventListener('click', event => { if (event.detail === 0) move(index); });
+});
+window.addEventListener('keydown', event => {
+  if (mode !== 'play' || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    move(Math.max(0, Math.min(2, requestedLane + (event.key === 'ArrowLeft' ? -1 : 1))));
+  }
+  if (event.key === 'Escape') pauseLocal();
+});
+document.addEventListener('visibilitychange', () => {
+  meter.reset();
+  if (document.hidden) pauseLocal(false);
+});
+
+renderer.value = wantsWebgpu ? 'webgpu' : 'webgl';
+renderer.addEventListener('change', () => {
+  const url = new URL(location.href);
+  if (renderer.value === 'webgpu') url.searchParams.set('gpu', 'webgpu');
+  else url.searchParams.delete('gpu');
+  location.assign(url);
+});
+scaleControl.addEventListener('change', () => {
+  try { localStorage.setItem('neonspur3d-scale', scaleControl.value); } catch { /* Optional. */ }
+  meter.reset();
+  resize();
+});
+loadControl.addEventListener('change', () => {
+  meter.reset();
+  draw();
+});
+
+function localRoomUrl() {
+  if (['127.0.0.1', 'localhost'].includes(location.hostname)) return 'http://' + location.hostname + ':2567';
+  const address = params.get('server');
+  if (!address) return null;
+  try {
+    const url = new URL(address);
+    return url.protocol === 'https:' || url.protocol === 'wss:' ? url.origin : null;
+  } catch { return null; }
+}
+
+const roomUrl = localRoomUrl();
+const roomPanel = $('room-panel');
+const roomCode = $('room-code');
+const roomStatus = $('room-state');
+const createButton = $('create-room');
+const joinButton = $('join-room');
+const leaveButton = $('leave-room');
+roomCode.value = /^[a-f0-9]{24}$/.test(params.get('room') || '') ? params.get('room') : '';
+
+function showRoomLobby(count) {
+  show('lobby', 'Mehrspieler', count + ' im Raum. Teile den Einladungscode.', owner ? 'Rennen starten' : 'Die Raumleitung startet', owner);
+}
+
+function roomEnded(message) {
+  room = undefined;
+  networkRun = null;
+  roomPlayers = [];
+  requestedLane = 1;
+  roomStatus.textContent = message;
+  createButton.disabled = joinButton.disabled = false;
+  leaveButton.hidden = true;
+  roomCode.readOnly = false;
+  roomPanel.open = true;
+  show('ready', 'Halt die Spur!', 'Tippe auf eine Spur und weiche den Blöcken aus.', 'Solo starten');
+}
+
+async function openRoom(create) {
+  if (room || mode === 'loading' || mode === 'error') return;
+  const invitation = roomCode.value.trim();
+  if (!create && !/^[a-f0-9]{24}$/.test(invitation)) {
+    roomStatus.textContent = 'Der Einladungscode besteht aus 24 Zeichen.';
+    return;
+  }
+  createButton.disabled = joinButton.disabled = true;
+  roomStatus.textContent = 'Verbindung wird aufgebaut …';
+
+  try {
+    const { Client } = await import('https://cdn.jsdelivr.net/npm/@colyseus/sdk@0.17.43/+esm');
+    const client = new Client(roomUrl);
+    const connection = create ? await client.create('neonspur') : await client.joinById(invitation);
+    room = connection;
+    roomCode.value = room.roomId;
+    roomCode.readOnly = true;
+    roomStatus.textContent = 'Verbunden. Teile den Einladungscode.';
+    leaveButton.hidden = false;
+    waitingForRound = false;
+    show('lobby', 'Mehrspieler', 'Warte auf den Raum …', 'Raum lädt …', false);
+    room.onLeave(() => { if (room === connection) roomEnded('Verbindung beendet.'); });
+    room.onError(() => { roomStatus.textContent = 'Fehler bei der Raumverbindung.'; });
+    room.onMessage('race', snapshot => {
+      if (room !== connection) return;
+      owner = snapshot.owner === connection.sessionId;
+      roomPlayers = snapshot.players;
+      networkRun = snapshot.run;
+      networkFrameAt = performance.now();
+      const current = roomPlayers.find(entry => entry.id === connection.sessionId);
+      if (!networkRun) {
+        waitingForRound = false;
+        showRoomLobby(roomPlayers.length);
+      } else if (current?.alive && !waitingForRound && mode !== 'play') {
+        requestedLane = current.lane;
+        play();
+      } else if (mode === 'play' && current && !current.alive) {
+        waitingForRound = true;
+        end(current.score);
+      }
+    });
+    room.send('ready');
+  } catch (error) {
+    console.warn('Room connection failed', error);
+    roomEnded('Verbindung fehlgeschlagen. Prüfe Server und Einladungscode.');
+  }
+}
+
+if (roomUrl) {
+  createButton.addEventListener('click', () => openRoom(true));
+  joinButton.addEventListener('click', () => openRoom(false));
+  leaveButton.addEventListener('click', () => {
+    const connection = room;
+    roomEnded('Raum verlassen.');
+    connection?.leave();
+  });
+}
+
+function loadModel(pc, app, dataUrl) {
+  return new Promise((resolve, reject) => {
+    const asset = new pc.Asset('Courier', 'container', { url: dataUrl, filename: 'courier.glb' });
+    asset.once('load', () => resolve(asset.resource));
+    asset.once('error', reject);
+    app.assets.add(asset);
+    app.assets.load(asset);
+  });
+}
+
+async function init() {
+  const pc = await import('https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs');
+  const device = await pc.createGraphicsDevice(canvas, {
+    deviceTypes: wantsWebgpu ? [pc.DEVICETYPE_WEBGPU, pc.DEVICETYPE_WEBGL2] : [pc.DEVICETYPE_WEBGL2],
+    antialias: false, alpha: false, stencil: false
+  });
+  if (!device.isWebGPU && device.deviceType !== pc.DEVICETYPE_WEBGL2) throw Error('WebGL 2 could not start');
+
+  const options = new pc.AppOptions();
+  options.graphicsDevice = device;
+  options.componentSystems = [pc.CameraComponentSystem, pc.RenderComponentSystem, pc.LightComponentSystem];
+  options.resourceHandlers = [pc.ContainerHandler, pc.RenderHandler, pc.TextureHandler, pc.MaterialHandler];
+  const app = new pc.AppBase(canvas);
+  app.init(options);
+  app.setCanvasFillMode(pc.FILLMODE_NONE);
+  app.setCanvasResolution(pc.RESOLUTION_FIXED);
+  app.autoRender = false;
+  app.scene.ambientLight = new pc.Color(0.50, 0.54, 0.68);
+  const renderName = device.isWebGPU ? 'WebGPU' : wantsWebgpu ? 'WebGL 2 (Fallback)' : 'WebGL 2';
+  $('graphics').textContent = 'PlayCanvas · ' + renderName;
+  const model = await loadModel(pc, app, SHIP_GLB);
+
+  function material(rgb, glow = 0) {
+    const mat = new pc.StandardMaterial();
+    mat.diffuse = new pc.Color(...rgb);
+    mat.emissive = new pc.Color(...rgb);
+    mat.emissiveIntensity = glow;
+    mat.update();
+    return mat;
+  }
+  function box(name, mat, x, y, z, w, h, d) {
+    const entity = new pc.Entity(name);
+    entity.addComponent('render', { type: 'box', material: mat, castShadows: false });
+    entity.setLocalScale(w, h, d);
+    entity.setPosition(x, y, z);
+    app.root.addChild(entity);
+    return entity;
+  }
+
+  const trackMat = material([0.065, 0.091, 0.15]);
+  const edge = material([0.18, 0.54, 0.81], 0.36);
+  const markings = material([0.33, 0.43, 0.65], 0.12);
+  const hazard = material([0.93, 0.31, 0.42], 0.27);
+  const pylon = material([0.26, 0.17, 0.42], 0.21);
+  const highlight = material([0.34, 0.87, 0.83], 0.60);
+  box('Track', trackMat, 0, -0.22, -12, 6.5, 0.38, 44);
+  for (const x of [-3.3, 3.3]) box('Track edge', edge, x, -0.04, -12, 0.06, 0.12, 44);
+  const dashes = [];
+  for (let i = 0; i < 15; i++) {
+    dashes.push([-1.05, 1.05].map(x => box('Lane guide', markings, x, -0.019, 0, 0.037, 0.022, 0.91)));
+  }
+  const baseScenery = [];
+  const extraScenery = [];
+  for (let i = 0; i < 48; i++) {
+    const row = Math.floor(i / 2);
+    const side = i % 2 ? -1 : 1;
+    const x = side * (4.1 + row % 4 * 0.38);
+    const height = 0.75 + (row * 17 % 11) * 0.10;
+    const group = (i < 12 ? baseScenery : extraScenery);
+    group.push(box('Station pylon', pylon, x, height / 2 - 0.05, -row * 1.5 + 6, 0.42, height, 0.55));
+    group.push(box('Station light', highlight, x, height, -row * 1.5 + 6, 0.47, 0.055, 0.57));
+  }
+  const blocks = Array.from({ length: 24 }, () => box('Barrier', hazard, 0, 0.38, 0, 1.25, 0.75, 1.03));
+
+  const ship = model.instantiateRenderEntity();
+  const ghosts = Array.from({ length: 3 }, () => model.instantiateRenderEntity());
+  for (const actor of [ship, ...ghosts]) app.root.addChild(actor);
+  const camera = new pc.Entity('Camera');
+  camera.addComponent('camera', { clearColor: new pc.Color(0.032, 0.043, 0.076), farClip: 90 });
+  camera.setPosition(0, 8.4, 10.8);
+  camera.lookAt(0, 0, -6.1);
+  app.root.addChild(camera);
+  const light = new pc.Entity('Key light');
+  light.addComponent('light', { type: 'directional', intensity: 1.42, color: new pc.Color(0.78, 0.88, 1) });
+  light.setEulerAngles(51, 35, 0);
+  app.root.addChild(light);
+
+  resize = () => {
+    const width = field.clientWidth;
+    const height = field.clientHeight;
+    if (!width || !height) return;
+    const ratio = Math.min(devicePixelRatio || 1, 1.75, 1520 / Math.max(width, height));
+    const scale = scaleControl.value === 'auto' ? meter.scale() : Number(scaleControl.value);
+    device.resizeCanvas(Math.max(1, Math.round(width * ratio * scale)), Math.max(1, Math.round(height * ratio * scale)));
+    camera.camera.fov = width / height < 0.72 ? 58 : 48;
+    $('resolution').textContent = device.width + ' × ' + device.height + ' · ' + Math.round(scale * 100) + ' %';
+    app.renderNextFrame = true;
+  };
+
+  draw = () => {
+    const networked = Boolean(room && networkRun);
+    const world = networked ? networkRun : run;
+    const self = networked ? roomPlayers.find(entry => entry.id === room.sessionId) : pilot;
+    const extrapolate = networked ? Math.min(0.06, (performance.now() - networkFrameAt) / 1000) * world.speed : 0;
+    for (let i = 0; i < dashes.length; i++) {
+      const z = (world.distance + extrapolate + i * 2.86) % (dashes.length * 2.86) - 34;
+      dashes[i][0].setPosition(-1.05, -0.019, z);
+      dashes[i][1].setPosition(1.05, -0.019, z);
+    }
+    blocks.forEach((entity, index) => {
+      const block = world.blocks[index];
+      entity.enabled = Boolean(block);
+      if (block) entity.setPosition((block.lane - 1) * TRACK.spacing, 0.38, block.z + extrapolate);
+    });
+    ship.setPosition(self?.x || 0, 0.12 + Math.sin(world.time * 4.3) * 0.06, TRACK.ship);
+    ship.setEulerAngles(0, 0, Math.max(-16, Math.min(16, ((self?.x || 0) - (requestedLane - 1) * TRACK.spacing) * 12)));
+    const peers = networked ? roomPlayers.filter(entry => entry.id !== room.sessionId && entry.alive) : [];
+    ghosts.forEach((entity, index) => {
+      const peer = peers[index];
+      entity.enabled = Boolean(peer);
+      if (peer) entity.setPosition(peer.x, 0.12, TRACK.ship - 1.9 - index * 1.1);
+    });
+    extraScenery.forEach(entity => { entity.enabled = loadControl.value === 'stress'; });
+    app.renderNextFrame = true;
+  };
+
+  app.on('update', dt => {
+    if (mode !== 'play' || document.hidden) return;
+    if (!room) advance(run, [pilot], dt);
+    const currentRun = room ? networkRun : run;
+    const label = Math.floor(currentRun?.time || 0) + ' s';
+    if (label !== elapsedLabel) {
+      $('time').textContent = elapsedLabel = label;
+    }
+    const sample = meter.frame(performance.now(), scaleControl.value === 'auto');
+    if (sample) {
+      const value = sample.fps.toFixed(1) + ' FPS · P95 ' + sample.p95.toFixed(1) + ' ms';
+      if (value !== lastLabel) $('metrics').textContent = lastLabel = value;
+      if (sample.changed) resize();
+    }
+    draw();
+    if (!room && !pilot.alive) end(pilot.score);
+  });
+  device.on('devicelost', () => {
+    meter.reset();
+    if (!room) pauseLocal(false);
+  });
+  device.on('devicerestored', () => { resize(); draw(); });
+  const observer = new ResizeObserver(() => { resize(); meter.reset(); });
+  observer.observe(field);
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted) {
+      observer.disconnect();
+      room?.leave();
+      app.destroy();
+    }
+  });
+  resize();
+  draw();
+  app.start();
+  roomPanel.hidden = !roomUrl;
+  show('ready', 'Halt die Spur!', 'Tippe auf eine Spur und weiche den Blöcken aus.', 'Spiel starten');
+}
+
+init().catch(error => {
+  console.error('3D initialization failed', error);
+  $('graphics').textContent = 'PlayCanvas · Start fehlgeschlagen';
+  show('error', '3D konnte nicht starten', 'Lade die Seite neu oder wähle WebGL 2. Für den Engine-Start ist eine Internetverbindung nötig.', 'Neu laden');
+});
+
+</script>
+</body>
+</html>
